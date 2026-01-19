@@ -1,0 +1,57 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+
+/* ===== Base layout ===== */
+html, body, #root { height: 100%; }
+body { margin: 0; background: #0a0a0a; color: #e5e5e5; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Inter, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji"; }
+
+/* ===== Reusable HUD tokens ===== */
+.hud-panel { /* generic translucent panel */
+  background: rgba(14, 14, 14, .72);
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: 12px;
+  padding: 10px 12px;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  box-shadow: 0 8px 20px rgba(0,0,0,.35);
+}
+.hud-card { /* smaller card used inside panels */
+  background: linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,.05));
+  border: 1px solid rgba(255,255,255,.10);
+  border-radius: 10px;
+  padding: 8px 10px;
+  box-shadow: 0 4px 12px rgba(0,0,0,.25);
+}
+.hud-title { font-size: 12px; font-weight: 700; letter-spacing: .2px; color: #fafafa; margin-bottom: 6px; }
+.hud-sub { font-size: 11px; color: rgba(229,229,229,.85); }
+.hud-kv { font-size: 11px; line-height: 1.15; color: rgba(229,229,229,.92); }
+
+/* Pills / chips */
+.hud-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 9999px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.08); color: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+.hud-chip--ok { background: rgba(16,185,129,.18); border-color: rgba(16,185,129,.35); color: #d1fae5; }
+.hud-chip--warn { background: rgba(234,179,8,.18); border-color: rgba(234,179,8,.35); color: #fef9c3; }
+.hud-chip--err { background: rgba(244,63,94,.18); border-color: rgba(244,63,94,.35); color: #ffe4e6; }
+
+/* Buttons */
+.hud-btn { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 12px; font-weight: 600; box-shadow: 0 6px 14px rgba(0,0,0,.25); transition: filter .2s ease, transform .02s ease; }
+.hud-btn:active { transform: translateY(1px); }
+.hud-btn--primary { color: #fff; background: linear-gradient(180deg,#34d399,#0ea5e9); }
+.hud-btn--muted { color: #111; background: linear-gradient(180deg,#e5e7eb,#cbd5e1); }
+.hud-btn--accent { color: #fff; background: linear-gradient(180deg,#8b5cf6,#6d28d9); }
+
+/* Test log window */
+.testlog { background: rgba(0,0,0,.70); border: 1px solid rgba(255,255,255,.18); border-radius: 12px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: 0 12px 30px rgba(0,0,0,.45); }
+.testlog__header { background: rgba(0,0,0,.65); border-bottom: 1px solid rgba(255,255,255,.18); border-top-left-radius: 12px; border-top-right-radius: 12px; }
+
+/* Scrollbars (used via className="custom-scrollbar") */
+.custom-scrollbar { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.25) transparent; }
+.custom-scrollbar::-webkit-scrollbar { height: 8px; width: 8px; }
+.custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+.custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(255,255,255,.28); border-radius: 9999px; }
+.custom-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,.4); }
+
+/* Utility helpers */
+.fade-edge-top { mask-image: linear-gradient(to bottom, transparent, black 12px); }
+.fade-edge-bottom { mask-image: linear-gradient(to top, transparent, black 12px); }
