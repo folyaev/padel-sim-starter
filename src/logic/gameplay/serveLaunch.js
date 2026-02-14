@@ -48,8 +48,8 @@ export function launchServe(state, cfg, events){
   const boxYBot = cfg.netY + 240;
   const isSecond  = !!state.serve.second;
   // Softer mix: fewer extreme corners to avoid fence after bounce
-  const pCorner   = isSecond ? 0.18 : 0.30;
-  const pBody     = isSecond ? 0.50 : 0.36;
+  const pCorner   = isSecond ? 0.10 : 0.18;
+  const pBody     = isSecond ? 0.56 : 0.46;
   const r = Math.random();
   let mode = 'T';
   if (r < pCorner) mode = 'corner'; else if (r < pCorner + pBody) mode = 'body';
@@ -57,15 +57,15 @@ export function launchServe(state, cfg, events){
   let targetX, targetY;
   const isDeuce = (side === 'R');
   if (mode === 'corner'){
-    targetX = isDeuce ? (cfg.courtW * 0.26) : (cfg.courtW * 0.74);
+    targetX = isDeuce ? (cfg.courtW * 0.29) : (cfg.courtW * 0.71);
   } else if (mode === 'body'){
-    targetX = isDeuce ? (cfg.courtW * 0.42) : (cfg.courtW * 0.58);
+    targetX = isDeuce ? (cfg.courtW * 0.44) : (cfg.courtW * 0.56);
   } else {
-    targetX = boxMidX + (Math.random()-0.5) * (isSecond ? 30 : 60);
+    targetX = boxMidX + (Math.random()-0.5) * (isSecond ? 24 : 42);
   }
   targetY = toTop ? boxYTop : boxYBot;
-  targetX += (Math.random() - 0.5) * (isSecond ? 28 : 50) * jitterMul;
-  targetY += (Math.random() - 0.5) * 32 * jitterMul;
+  targetX += (Math.random() - 0.5) * (isSecond ? 20 : 34) * jitterMul;
+  targetY += (Math.random() - 0.5) * 26 * jitterMul;
 
   // --- Kinematics for launch ---
   const dx = targetX - state.ball.x;
@@ -95,7 +95,7 @@ export function launchServe(state, cfg, events){
     const hC = cfg.net?.heightCenter ?? 88;
     const hS = cfg.net?.heightSide ?? 92;
     const netH = hC + (hS - hC) * (xNorm * xNorm);
-    const zMargin = 6; // cm clearance
+    const zMargin = cfg?.net?.clearanceMargin ?? 8; // cm clearance
     const zNeed = netH + zMargin;
     // z(t) = v0*t + 0.5*g*t^2, with g negative
     const zAtNet = state.ball.vz * tNet + 0.5 * gZ * tNet * tNet;
@@ -110,6 +110,10 @@ export function launchServe(state, cfg, events){
 
   const pan = Math.max(-1, Math.min(1, (state.ball.x / cfg.courtW) * 2 - 1));
   events && events.push({ type: 'serve', pan, y: state.ball.y });
+  if (cfg?.experimental?.failRestart){
+    state.failModeHits = state.failModeHits || { top: 0, bottom: 0 };
+    state.failModeHits[team] = Math.max(1, state.failModeHits[team] || 0);
+  }
 
   // --- Arm serve-judging (first bounce must land in opposite service box) ---
   const recvTeam = toTop ? 'top' : 'bottom';

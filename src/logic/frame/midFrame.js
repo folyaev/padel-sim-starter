@@ -25,8 +25,8 @@ export function applyMidFrameOrchestration(state, cfg, events, B, dt, isTopBall)
     // Micro perception tweaks (split-step damping etc.)
     applySplitStepDampener(state, cfg, dt);
 
-    // Pair spacing / discipline during rally
-    if (state.phase === "rally") {
+    // Optional legacy spacing pass: disabled by default to avoid double-correcting
+    if (state.phase === "rally" && cfg?.experimental?.midPairSeparation) {
       enforcePairSeparation(state, cfg);
     }
 

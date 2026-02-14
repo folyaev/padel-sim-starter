@@ -9,6 +9,48 @@ import { applyBackWallUrgency, applyAutoHunterLock } from "../../ai/perception/u
 import { enforceFailModeGuard } from "../gameplay/failGuard.js";
 import { startRally, endRally, nextFrame, ballMove } from "../../utils/logger.js";
 
+function updateFailDiagFrame(state, cfg, B){
+  if (!cfg?.experimental?.failRestart || !state || !B) return;
+  const players = state.players || [];
+  const netY = Number.isFinite(cfg?.netY) ? cfg.netY : ((cfg?.courtH ?? 2000) * 0.5);
+  const team = B.y < netY ? 'top' : 'bottom';
+  const teamPlayers = players.filter(p => p && p.team === team);
+  if (!state.failDiag){
+    state.failDiag = { blocks: {}, skips: {}, lastFailure: null, lastSuccess: null };
+  }
+  const fd = state.failDiag;
+  let nearestDist = Infinity;
+  let nearestEta = Infinity;
+  let nearestId = null;
+  for (const p of teamPlayers){
+    const d = Math.hypot((p.x || 0) - (B.x || 0), (p.y || 0) - (B.y || 0));
+    const sPerSec = Math.max(0.1, (cfg.maxSpeed || 6) * (p.speedMul || 1) * 60);
+    const eta = d / sPerSec;
+    if (d < nearestDist){
+      nearestDist = d;
+      nearestEta = eta;
+      nearestId = p.id || p.name || `${p.team}-${p.side || '?'}`;
+    }
+  }
+  const bounceCount = state.groundBounces?.[team] || 0;
+  const emergency = bounceCount >= 1;
+  fd.frames = (fd.frames || 0) + 1;
+  if (emergency){
+    fd.emergencyFrames = (fd.emergencyFrames || 0) + 1;
+    fd.minNearestDistEmergency = Math.min(fd.minNearestDistEmergency ?? Infinity, nearestDist);
+    fd.minNearestEtaEmergency = Math.min(fd.minNearestEtaEmergency ?? Infinity, nearestEta);
+  }
+  fd.lastFrame = {
+    t: state.t ?? 0,
+    team,
+    bounceCount,
+    nearestDist,
+    nearestEta,
+    nearestId,
+    lockTeam: state.lockTeam ?? null
+  };
+}
+
 export function step(state, cfgRef, speedMul, events = [], dt = 1/60){
   if (!state) return state;
   const cfg = (cfgRef && cfgRef.current) ? cfgRef.current : (cfgRef || {});
@@ -47,6 +89,7 @@ export function step(state, cfgRef, speedMul, events = [], dt = 1/60){
 
   // --- Late frame (physics + integrate + orientation + tryHit)
   try { applyLateFrame(state, cfg, events, dt, isTopBall); } catch(_) {}
+  try { updateFailDiagFrame(state, cfg, B); } catch(_) {}
 
   try { enforceFailModeGuard(state, cfg, events); } catch(_) {}
 

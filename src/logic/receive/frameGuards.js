@@ -21,10 +21,10 @@ function midSign(x, midX){
 // Keep both receivers disciplined along the midline while waiting for the legal first bounce.
 // - prevents crossing to partner's half pre-bounce
 // - ensures a minimal X-separation to avoid "merging" visuals
-function clampMidlineOnReceive(state, cfg, isTopBall){
+function clampMidlineOnReceive(state, cfg, recvTop){
   const P = state?.players || [];
-  // Receiving team is OPPOSITE to ball side
-  const recvTeam = isTopBall ? 'bottom' : 'top';
+  // Callers pass explicit receiving side (`recvTop`), not ball-half.
+  const recvTeam = recvTop ? 'top' : 'bottom';
   const teamIdx = (recvTeam === 'top')
     ? (state.teamTopIdxs || [0,1])
     : (state.teamBotIdxs || [2,3]);

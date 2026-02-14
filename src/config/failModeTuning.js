@@ -50,28 +50,31 @@ function makeBackup(cfg){
       contrapared: { spMul: cfg.shots?.contrapared?.spMul },
     }),
     shotsProb: clone(cfg.shotsProb),
+    net: clone({
+      clearanceMargin: cfg.net?.clearanceMargin
+    }),
     failMode: clone(cfg.failMode)
   };
 }
 
 function applyTuning(cfg, backup){
-  cfg.baseBallSpeed = backup.baseBallSpeed * 0.88;
-  cfg.hitBoost = backup.hitBoost * 0.9;
-  cfg.ballSpeedMul = backup.ballSpeedMul * 0.94;
-  cfg.minVyAfterHit = backup.minVyAfterHit * 0.85;
+  cfg.baseBallSpeed = backup.baseBallSpeed * 0.80;
+  cfg.hitBoost = backup.hitBoost * 0.82;
+  cfg.ballSpeedMul = backup.ballSpeedMul * 0.90;
+  cfg.minVyAfterHit = backup.minVyAfterHit * 0.80;
 
-  cfg.maxSpeed = backup.maxSpeed * 1.1;
-  cfg.maxAccel = backup.maxAccel * 1.12;
+  cfg.maxSpeed = backup.maxSpeed * 1.26;
+  cfg.maxAccel = backup.maxAccel * 1.32;
   if (cfg.pursuit){
-    cfg.pursuit.d1 = (backup.pursuit?.d1 ?? cfg.pursuit.d1) * 0.85;
-    cfg.pursuit.d2 = (backup.pursuit?.d2 ?? cfg.pursuit.d2) * 0.93;
-    cfg.pursuit.accelMulMax = (backup.pursuit?.accelMulMax ?? cfg.pursuit.accelMulMax) * 1.08;
-    cfg.pursuit.speedMulMax = (backup.pursuit?.speedMulMax ?? cfg.pursuit.speedMulMax) * 1.07;
+    cfg.pursuit.d1 = (backup.pursuit?.d1 ?? cfg.pursuit.d1) * 0.72;
+    cfg.pursuit.d2 = (backup.pursuit?.d2 ?? cfg.pursuit.d2) * 0.84;
+    cfg.pursuit.accelMulMax = (backup.pursuit?.accelMulMax ?? cfg.pursuit.accelMulMax) * 1.16;
+    cfg.pursuit.speedMulMax = (backup.pursuit?.speedMulMax ?? cfg.pursuit.speedMulMax) * 1.18;
   }
 
   if (cfg.react){
-    cfg.react.base = (backup.react?.base ?? cfg.react.base) * 0.8;
-    cfg.react.netBonus = (backup.react?.netBonus ?? cfg.react.netBonus) * 0.9;
+    cfg.react.base = (backup.react?.base ?? cfg.react.base) * 0.62;
+    cfg.react.netBonus = (backup.react?.netBonus ?? cfg.react.netBonus) * 0.75;
   }
 
   if (cfg.stamina){
@@ -160,14 +163,19 @@ function applyTuning(cfg, backup){
     cfg.shotsProb.lobBase = Math.min(1, backup.shotsProb.lobBase * 1.2);
     cfg.shotsProb.cross = Math.min(1, backup.shotsProb.cross * 1.05);
   }
+  if (cfg.net){
+    const baseClear = backup.net?.clearanceMargin ?? cfg.net.clearanceMargin ?? 8;
+    cfg.net.clearanceMargin = Math.min(28, baseClear + 8);
+  }
 
   cfg.failMode = {
-    minTouchesPerSide: 10,
+    minTouchesPerSide: 0,
+    enforcePerSide: false,
     safeWindowExtraLobChance: 0.35,
-    safeWindowSpeedMul: 0.86,
-    riskUnlockTouches: 12,
+    safeWindowSpeedMul: 0.72,
+    riskUnlockTouches: 1,
     dropChance: 0.05,
-    smashUnlockHits: 14,
+    smashUnlockHits: 4,
     safeWindowLobSpeedMul: 1.12,
     safeWindowLobMinMul: 1.0,
     safeWindowLobDepth: 260,
@@ -211,6 +219,9 @@ function restoreFromBackup(cfg, backup){
     }
   }
   if (backup.shotsProb) cfg.shotsProb = clone(backup.shotsProb);
+  if (cfg.net && backup.net){
+    cfg.net.clearanceMargin = backup.net.clearanceMargin;
+  }
   cfg.failMode = backup.failMode ? clone(backup.failMode) : undefined;
 }
 

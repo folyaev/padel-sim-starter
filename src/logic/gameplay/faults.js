@@ -28,10 +28,10 @@ export function applyFailModeFaults(state, cfg, events, B){
   if (!state.floorLatched){
     if (hitGlass){
       events.push({ type: "fault_wall_before_bounce", recv });
-      resetRally(state, cfg);
+      state.pendingReset = state.pendingReset || { type: "fault_wall_before_bounce", recv };
     } else if (hitMesh){
       events.push({ type: "fault_mesh_before_bounce", recv });
-      resetRally(state, cfg);
+      state.pendingReset = state.pendingReset || { type: "fault_mesh_before_bounce", recv };
     }
   }
 }

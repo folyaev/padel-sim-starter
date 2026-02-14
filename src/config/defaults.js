@@ -44,10 +44,13 @@ export function createConfig(){
       settleDrift: 0.12,
       focusHoldFrames: 36,
       jitterBand: 3.0,
+      legacyDiscipline: false,
       roleBlend: 0.38,
       roleDeadband: 2.6,
       roleMaxStep: 26,
-      roleUpdateInterval: 6
+      roleUpdateInterval: 6,
+      pairLinkDeadband: 4.0,
+      wrongHalfThreshold: 40
     },
     sideMargin: 36,
     netBuffer: 110,
@@ -58,7 +61,7 @@ export function createConfig(){
       cor: 0.65,          // energy return on net touch
       mu: 0.15,           // tangential damping
       spinDecay: 0.75,    // decay for spin/topSpin on touch
-      clearanceMargin: 10, // extra Z clearance when auto-lifting shots over net
+      clearanceMargin: 14, // extra Z clearance when auto-lifting shots over net
       faultOnTouchServe: true
     },
     homeTopY: 360,
@@ -212,7 +215,16 @@ export function createConfig(){
     attackNetOffset:150, defendNetOffset:260, neutralNetOffset:310,
     tacticInertia: { attackRise:0.12, attackFall:0.06, defendRise:0.10, defendFall:0.08 },
     coverageMix:0.5,
-    coverage: { guardK:0.60, antiClusterK:0.46, minSepX:340, minGapY:260 },
+    coverage: {
+      guardK:0.60,
+      antiClusterK:0.46,
+      minSepX:340,
+      minGapY:260,
+      zoneBias:0.20,
+      zoneBiasOwn:0.06,
+      quarterAnchorSpan:220,
+      zoneDepth:160
+    },
     laneBias: { k:0.22, crossSlack:70 },
     midline: { slack:80, cooldown:0.9 },
     opponentPressure: { depthMax:120, narrowK:0.10, netDistRef:260 },

@@ -359,20 +359,27 @@ export function enforcePairLinkForTeam(state, cfg, teamSide, options = {}){
 
   const { hx, hy, cx, cy } = res;
   const updateRoles = options.updateRoleTargets !== false;
+  const baseDeadband = Math.max(0, safeNum(cfg?.movement?.pairLinkDeadband, 4));
+  const etaHot = Number.isFinite(ball?.etaToFloor)
+    ? ball.etaToFloor < ((cfg?.decisions?.defense?.prepInterceptEtaS ?? 0.70) * 0.8)
+    : false;
+  const deadbandX = etaHot ? 0 : baseDeadband;
+  const deadbandY = etaHot ? 0 : Math.max(1.5, baseDeadband * 1.25);
+  const needUpdate = (cur, next, eps) => !Number.isFinite(cur) || Math.abs(next - cur) > eps;
 
-  if (Number.isFinite(hx)) {
+  if (Number.isFinite(hx) && needUpdate(hunter.tx, hx, deadbandX)) {
     hunter.tx = hx;
     if (updateRoles && Number.isFinite(hunter._roleTx)) hunter._roleTx = hx;
   }
-  if (Number.isFinite(hy)) {
+  if (Number.isFinite(hy) && needUpdate(hunter.ty, hy, deadbandY)) {
     hunter.ty = hy;
     if (updateRoles && Number.isFinite(hunter._roleTy)) hunter._roleTy = hy;
   }
-  if (Number.isFinite(cx)) {
+  if (Number.isFinite(cx) && needUpdate(cover.tx, cx, deadbandX)) {
     cover.tx = cx;
     if (updateRoles && Number.isFinite(cover._roleTx)) cover._roleTx = cx;
   }
-  if (Number.isFinite(cy)) {
+  if (Number.isFinite(cy) && needUpdate(cover.ty, cy, deadbandY)) {
     cover.ty = cy;
     if (updateRoles && Number.isFinite(cover._roleTy)) cover._roleTy = cy;
   }

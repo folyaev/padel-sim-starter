@@ -33,6 +33,17 @@ export function integrateBall(state, cfgIn, events, dt){
   if (!state.trail) state.trail = [];
   if (!state.sideContactSinceNet) state.sideContactSinceNet = { top:false, bottom:false };
 
+  // During serve toss hold, the ball is attached to the racket and must not be
+  // integrated as a free body (prevents phantom floor bounces/fault cascades).
+  if (state.phase === "serve" && state.serve?.holdBall){
+    B.vx = 0; B.vy = 0; B.vz = 0;
+    if (cfg.ballZ?.enabled) B.z = Math.max(0, safeNum(B.z, 0));
+    state.trail.push({ x: safeNum(B.x, 0), y: safeNum(B.y, 0), z: safeNum(B.z, 0) });
+    const maxTrail = Math.max(0, safeNum(cfg.trailLen, 48));
+    if (state.trail.length > maxTrail) state.trail.splice(0, state.trail.length - maxTrail);
+    return;
+  }
+
   // Quadratic air drag (small) — reduces very fast shots more (sign‑safe)
   if (cfg.dragQuad){
     const q = cfg.dragQuad * scale;
@@ -41,14 +52,19 @@ export function integrateBall(state, cfgIn, events, dt){
     B.vy = safeNum(B.vy, 0) - safeNum(B.vy, 0) * Math.abs(safeNum(B.vy, 0)) * q;
   }
 
+  // Integrate XY early so bounce/rules judge contact on the actual landed half this tick.
+  B.x = safeNum(B.x, cfg.courtW * 0.5) + safeNum(B.vx, 0) * scale;
+  B.y = safeNum(B.y, cfg.netY)         + safeNum(B.vy, 0) * scale;
+
   // Integrate pseudo-Z (height)
   let prevZ = 0, prevVz = 0, g = 0;
   if (cfg.ballZ && cfg.ballZ.enabled){
     g = safeNum(cfg.ballZ.g, -980); // cm/s^2
     prevZ  = safeNum(B.z, 0);
     prevVz = safeNum(B.vz, 0);
-    B.vz = prevVz + g * safeNum(dt, 1/60);
-    B.z  = prevZ  + B.vz * safeNum(dt, 1/60);
+    const dtSec = safeNum(dt, 1/60);
+    B.vz = prevVz + g * dtSec;
+    B.z  = prevZ + prevVz * dtSec + 0.5 * g * dtSec * dtSec;
 
     if (B.z <= 0){
       B.z = 0;
@@ -56,6 +72,10 @@ export function integrateBall(state, cfgIn, events, dt){
       // Floor bounce + rules
       floorBounce(B, cfgIn || cfg, ev);
       applyFloorBounceRules(state, cfgIn || cfg, ev, B, { serveFault, resetRally });
+      // Rules may restart the point (setupServeFrom); stop processing this stale tick.
+      if (state.phase === "serve" && state.serve?.holdBall){
+        return;
+      }
 
       // Optional experimental double-bounce end
       if (cfg.experimental?.serveBounce && state.phase === 'rally') {
@@ -72,10 +92,6 @@ export function integrateBall(state, cfgIn, events, dt){
     // pseudo-Z disabled
     B.z = 0; B.vz = 0;
   }
-
-  // Integrate XY
-  B.x = safeNum(B.x, cfg.courtW * 0.5) + safeNum(B.vx, 0) * scale;
-  B.y = safeNum(B.y, cfg.netY)         + safeNum(B.vy, 0) * scale;
 
   // Net collision (simple Z‑aware model): if crossing netY and Z below local net height
   if (cfgIn?.ballZ?.enabled && cfgIn?.net){
@@ -108,7 +124,11 @@ export function integrateBall(state, cfgIn, events, dt){
           events.push({ type:'net_touch', pan, y:B.y });
           events.push({ type:'point', reason:'net_touch_rally' });
         }
-        resetRally(state, cfgIn || cfg);
+        if (cfg.experimental?.failRestart){
+          state.pendingReset = { type: 'point', reason: 'net_touch_rally' };
+        } else {
+          resetRally(state, cfgIn || cfg);
+        }
         return; // stop processing this tick
       }
     }
@@ -123,7 +143,11 @@ export function integrateBall(state, cfgIn, events, dt){
     if (hadWall) {
       state.firstContact = 'wall';
       ev.push({ type:'fault_wall_before_bounce', team: state.awaitLandingTeam });
-      setupServeLite(state, cfgIn || cfg); // restart rally
+      if (cfg.experimental?.failRestart){
+        state.pendingReset = { type: 'fault_wall_before_bounce', team: state.awaitLandingTeam };
+      } else {
+        setupServeLite(state, cfgIn || cfg); // restart rally
+      }
       return; // stop further processing this tick
     }
   }

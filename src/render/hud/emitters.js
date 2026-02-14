@@ -97,6 +97,26 @@ export function processUiEvents({ ev, state, cfg, now, possTsRef, setPoss, setFa
     });
   }
 
+  // 2.5) Fail diagnostics (safe-window replay reason)
+  const failDiag = safeFind(e => e && e.type === 'fail_diag');
+  if (failDiag?.summary) {
+    const s = failDiag.summary;
+    const f = s.finish || {};
+    const lf = s.lastFailure || {};
+    const fr = s.frame || {};
+    const line =
+      `ℹ️ failDiag: end=${f.type || 'n/a'}:${f.reason || 'n/a'} ` +
+      `block=${lf.reason || 'n/a'} ` +
+      `dist=${Number.isFinite(fr.nearestDist) ? Math.round(fr.nearestDist) : 'n/a'} ` +
+      `eta=${Number.isFinite(fr.nearestEta) ? fr.nearestEta.toFixed(2) : 'n/a'} ` +
+      `lock=${fr.lockTeam || 'none'} hits=${s.hits?.top ?? 0}/${s.hits?.bottom ?? 0}`;
+    setTestLog(prev => {
+      const lines = (prev || '').split('\n').filter(Boolean);
+      const nonFail = lines.filter(l => !/^ℹ️\s*failDiag:/i.test(l));
+      return (nonFail.length ? nonFail.join('\n') + '\n' : '') + line;
+    });
+  }
+
   // 3) Debug: anchor activations
   const dbgAnchor = safeFind(e => e && e.type === 'dbg_anchor');
   if (dbgAnchor) {

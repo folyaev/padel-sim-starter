@@ -84,6 +84,30 @@ export function moveTo(pl, tx, ty, gain, cfg, dt){
     } catch(_){}
   }
 
+  // Wrong-half recovery: if a player drifts too far into partner's lane,
+  // bias target back to own side and damp velocity in the wrong direction.
+  if (!emergency && (pl.anchorHoldT||0) <= 0 && (pl.side === 'L' || pl.side === 'R')) {
+    const midX = (cfg?.courtW ?? 1000) * 0.5;
+    const laneSlack = Math.max(48, cfg?.laneBias?.crossSlack ?? 70);
+    const wrongHalfThreshold = Math.max(16, cfg?.movement?.wrongHalfThreshold ?? 40);
+    const laneTargetX = (pl.side === 'L')
+      ? (midX - laneSlack - 24)
+      : (midX + laneSlack + 24);
+    const wrongOver = (pl.side === 'L')
+      ? (pl.x - (midX - laneSlack))
+      : ((midX + laneSlack) - pl.x);
+
+    if (wrongOver > wrongHalfThreshold) {
+      tx = (pl.side === 'L') ? Math.min(tx, laneTargetX) : Math.max(tx, laneTargetX);
+      const smBlend = Math.min(1, 0.45 + wrongOver / 240);
+      if (Number.isFinite(pl._smTx)) pl._smTx = pl._smTx + (tx - pl._smTx) * smBlend;
+      if ((pl.side === 'L' && (pl.vx || 0) > 0) || (pl.side === 'R' && (pl.vx || 0) < 0)) {
+        pl.vx *= 0.35;
+      }
+      pl.sprint = true;
+    }
+  }
+
   // --- Target smoothing (low-pass) to avoid snap turns and high‑freq jitter ---
   const stateT = cfg?.state?.t ?? 0;
   const glassChasing = (pl._glassChaseUntil || 0) > stateT;
@@ -449,25 +473,33 @@ export function separate(a, b, cfg){
   if (!a || !b || !cfg) return;
   const coverage = cfg.coverage || {};
   const desired = Math.max(2 * (cfg.playerR || 46) + 70, coverage.minSepX ? coverage.minSepX * 0.45 : 0);
+  const sepSlack = Number.isFinite(coverage.sepSlack) ? Math.max(0, coverage.sepSlack) : 12;
+  const ySlack = Number.isFinite(coverage.sepSlackY) ? Math.max(0, coverage.sepSlackY) : 16;
   const dx = (b.x - a.x), dy = (b.y - a.y);
   const dist = Math.hypot(dx, dy) || 1;
-  if (dist < desired){
+  if (dist < (desired - sepSlack)){
     const gap = (desired - dist);
-    const base = gap * 0.11;
-    const push = Math.max(6, Math.min(18, base));
+    const base = gap * 0.09;
+    const push = Math.max(4, Math.min(14, base));
     const ux = dx / dist, uy = dy / dist;
     a.x -= ux * push; a.y -= uy * push;
     b.x += ux * push; b.y += uy * push;
+    if (Number.isFinite(a.tx)) a.tx -= ux * push;
+    if (Number.isFinite(a.ty)) a.ty -= uy * push;
+    if (Number.isFinite(b.tx)) b.tx += ux * push;
+    if (Number.isFinite(b.ty)) b.ty += uy * push;
   }
 
   const minGapY = coverage.minGapY ?? 260;
   const absDy = Math.abs(dy);
-  if (absDy < minGapY){
+  if (absDy < (minGapY - ySlack)){
     const needed = minGapY - absDy;
     const dirY = Math.sign(dy || ((a.team === 'top') ? -1 : 1));
-    const pushY = Math.max(6, Math.min(20, needed * 0.18));
+    const pushY = Math.max(4, Math.min(16, needed * 0.14));
     a.y -= dirY * pushY;
     b.y += dirY * pushY;
+    if (Number.isFinite(a.ty)) a.ty -= dirY * pushY;
+    if (Number.isFinite(b.ty)) b.ty += dirY * pushY;
   }
 
   const courtH = cfg.courtH || 2000;

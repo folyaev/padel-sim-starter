@@ -489,36 +489,39 @@ export function applyMoveFrame(state, cfg, B, dt, predX, isTopBall){
 
   // Defensive discipline before separation (with logs)
   if (!(interceptEnabled && latchActive)) {
-    {
-      const before = snapshotPair(state, isTopBall?topIdx:botIdx);
-      cornerAttackMidPriorityAdjust(state, cfg, B, isTopBall);
-      const after = snapshotPair(state, isTopBall?topIdx:botIdx);
-      decision(state, "cornerAttackMidPriorityAdjust", {
-        reason: {
-          sideZone: cfg?.defense?.cornerZone ?? 120,
-          pull: cfg?.defense?.cornerMidPull ?? 22,
-          courtW: cfg.courtW,
-        },
-        before, after,
-      });
-    }
-    {
-      const before = snapshotPair(state, isTopBall?topIdx:botIdx);
-      coverMiddleLatchAdjust(state, cfg, isTopBall);
-      const after = snapshotPair(state, isTopBall?topIdx:botIdx);
-      decision(state, "coverMiddleLatchAdjust", {
-        reason: { latchRadius: cfg?.defense?.coverMiddleLatchRadius ?? 140 },
-        before, after,
-      });
-    }
-    {
-      const before = snapshotPair(state, isTopBall?topIdx:botIdx);
-      extraMidlineDisciplineAdjust(state, cfg, isTopBall);
-      const after = snapshotPair(state, isTopBall?topIdx:botIdx);
-      decision(state, "extraMidlineDisciplineAdjust", {
-        reason: { midlineSpread: cfg?.defense?.midlineSpread ?? 18 },
-        before, after,
-      });
+    const legacyDiscipline = !!cfg?.movement?.legacyDiscipline;
+    if (legacyDiscipline){
+      {
+        const before = snapshotPair(state, isTopBall?topIdx:botIdx);
+        cornerAttackMidPriorityAdjust(state, cfg, B, isTopBall);
+        const after = snapshotPair(state, isTopBall?topIdx:botIdx);
+        decision(state, "cornerAttackMidPriorityAdjust", {
+          reason: {
+            sideZone: cfg?.defense?.cornerZone ?? 120,
+            pull: cfg?.defense?.cornerMidPull ?? 22,
+            courtW: cfg.courtW,
+          },
+          before, after,
+        });
+      }
+      {
+        const before = snapshotPair(state, isTopBall?topIdx:botIdx);
+        coverMiddleLatchAdjust(state, cfg, isTopBall);
+        const after = snapshotPair(state, isTopBall?topIdx:botIdx);
+        decision(state, "coverMiddleLatchAdjust", {
+          reason: { latchRadius: cfg?.defense?.coverMiddleLatchRadius ?? 140 },
+          before, after,
+        });
+      }
+      {
+        const before = snapshotPair(state, isTopBall?topIdx:botIdx);
+        extraMidlineDisciplineAdjust(state, cfg, isTopBall);
+        const after = snapshotPair(state, isTopBall?topIdx:botIdx);
+        decision(state, "extraMidlineDisciplineAdjust", {
+          reason: { midlineSpread: cfg?.defense?.midlineSpread ?? 18 },
+          before, after,
+        });
+      }
     }
     {
       const before = snapshotPair(state, isTopBall?topIdx:botIdx);
@@ -549,18 +552,17 @@ export function applyMoveFrame(state, cfg, B, dt, predX, isTopBall){
   // Separation passes (twice for stability), but skip if intercept latched
   const skipTop = state._skipSeparationForPair?.top;
   const skipBot = state._skipSeparationForPair?.bot;
+  const sepPasses = 2;
 
   if (!skipTop && !skipBot){
-    applySeparationPasses(state, cfg, 3);
+    applySeparationPasses(state, cfg, sepPasses);
     finalSeparationNudge(state, cfg);
   } else {
     if (!skipTop){
       separate(state.players[0], state.players[1], cfg);
       separate(state.players[0], state.players[1], cfg);
-      separate(state.players[0], state.players[1], cfg);
     }
     if (!skipBot){
-      separate(state.players[2], state.players[3], cfg);
       separate(state.players[2], state.players[3], cfg);
       separate(state.players[2], state.players[3], cfg);
     }
@@ -595,7 +597,7 @@ export function applyMoveFrame(state, cfg, B, dt, predX, isTopBall){
     const topDistX = Math.abs(topAx - topBx);
     const botDistX = Math.abs(botAx - botBx);
     decision(state, "separation", {
-      reason: { passes: 3, minSep: cfg?.pairMinSep ?? Math.max(90, (cfg?.playerR ?? 22) * 3.5) },
+      reason: { passes: sepPasses, minSep: cfg?.pairMinSep ?? Math.max(90, (cfg?.playerR ?? 22) * 3.5) },
       top: { before: snapTopBefore, after: afterTop, distX: topDistX },
       bot: { before: snapBotBefore, after: afterBot, distX: botDistX },
     });

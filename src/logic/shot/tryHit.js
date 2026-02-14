@@ -55,6 +55,26 @@ function safeNumber(v, fallback=0){
   return Number.isFinite(v) ? v : fallback;
 }
 
+function noteFailDiag(state, team, kind, reason, extra = {}){
+  if (!state || !team) return;
+  if (!state.failDiag){
+    state.failDiag = { blocks: {}, skips: {}, lastFailure: null, lastSuccess: null };
+  }
+  const fd = state.failDiag;
+  if (kind === 'block'){
+    fd.blocks[reason] = (fd.blocks[reason] || 0) + 1;
+  } else if (kind === 'skip'){
+    fd.skips[reason] = (fd.skips[reason] || 0) + 1;
+  }
+  fd.lastFailure = {
+    kind,
+    reason,
+    team,
+    t: state.t ?? 0,
+    ...extra
+  };
+}
+
 function getShotProfile(cfg, shot){
   const shots = cfg?.shots || {};
   switch(shot){
@@ -1200,6 +1220,7 @@ export function tryHit(state, cfg, events, pl, idx){
   state.touchCounts = state.touchCounts || { top:0, bottom:0 };
   if (state.lockTeam === pl.team) {
     events && events.push({ type:'hit_block', reason:'teamLock', team: pl.team, lock: state.lockTeam, touches: state.touchCounts[pl.team] ?? 0 });
+    if (failModeEnabled) noteFailDiag(state, pl.team, 'block', 'teamLock', { lock: state.lockTeam, touches: state.touchCounts[pl.team] ?? 0 });
     return;
   }
 
@@ -1210,23 +1231,41 @@ export function tryHit(state, cfg, events, pl, idx){
   let contactSnap = null;
   const hx      = pl.x + Math.cos(pl.racketA || 0) * headOff;
   const hy      = pl.y + Math.sin(pl.racketA || 0) * headOff;
+  const emergencySecondBounce = failModeEnabled && ((state.groundBounces?.[pl.team] || 0) >= 1);
+  const safeWindowRescue = !!(failModeEnabled && failCtx?.safeWindow);
   if (state.ball.hitCooldown > 0){
-    events && events.push({ type:'hit_block', reason:'hitCooldown', team: pl.team, value: state.ball.hitCooldown });
-    return;
+    const allowEmergencySwing = (emergencySecondBounce || safeWindowRescue) && state.ball.hitCooldown <= 9;
+    if (!allowEmergencySwing){
+      events && events.push({ type:'hit_block', reason:'hitCooldown', team: pl.team, value: state.ball.hitCooldown });
+      if (failModeEnabled) noteFailDiag(state, pl.team, 'block', 'hitCooldown', { cooldown: state.ball.hitCooldown });
+      return;
+    }
   }
   {
+    const reachBoost = emergencySecondBounce ? 1.45 : (safeWindowRescue ? 1.18 : 1.0);
+    const racketReach = (headR + ballR) * 1.18 * reachBoost;
+    const bodyReach = ((cfg.playerR || 46) * 0.78 + ballR) * reachBoost;
     const dx = hx - B.x;
     const dy = hy - B.y;
     const distHead = Math.hypot(dx, dy);
     const distBody = Math.hypot(pl.x - B.x, pl.y - B.y);
-    const racketReach = (headR + ballR) * 1.05;           // ~5% margin around racket head profile
-    const bodyReach = (cfg.playerR || 46) * 0.65 + ballR; // torso blocks kept tight (~0.75m from center)
-    const closeEnough = (distHead <= racketReach) || (distBody <= bodyReach);
+    const leadFrames = emergencySecondBounce ? 4 : (safeWindowRescue ? 3 : 0);
+    const bxLead = (B.x || 0) + (B.vx || 0) * leadFrames;
+    const byLead = (B.y || 0) + (B.vy || 0) * leadFrames;
+    const pxLead = (pl.x || 0) + (pl.vx || 0) * leadFrames;
+    const pyLead = (pl.y || 0) + (pl.vy || 0) * leadFrames;
+    const hxLead = pxLead + Math.cos(pl.racketA || 0) * headOff;
+    const hyLead = pyLead + Math.sin(pl.racketA || 0) * headOff;
+    const distHeadLead = Math.hypot(hxLead - bxLead, hyLead - byLead);
+    const distBodyLead = Math.hypot(pxLead - bxLead, pyLead - byLead);
+    const closeEnough = (distHead <= racketReach) || (distBody <= bodyReach) ||
+      (distHeadLead <= racketReach) || (distBodyLead <= bodyReach);
     if (!closeEnough){
-      events && events.push({ type:'hit_skip', reason:'reach', distHead, distBody, racketReach, bodyReach });
+      events && events.push({ type:'hit_skip', reason:'reach', distHead, distBody, distHeadLead, distBodyLead, racketReach, bodyReach });
+      if (failModeEnabled) noteFailDiag(state, pl.team, 'skip', 'reach', { distHead, distBody, distHeadLead, distBodyLead, racketReach, bodyReach });
       return;
     }
-    const mode = distHead <= racketReach ? 'racket' : 'body';
+    const mode = (distHead <= racketReach || distHeadLead <= racketReach) ? 'racket' : 'body';
 
     if (mode === 'racket'){
       const d = distHead > 1e-4 ? distHead : 1;
@@ -1249,7 +1288,7 @@ export function tryHit(state, cfg, events, pl, idx){
       };
     }
 
-    events && events.push({ type:'hit_contact', mode, distHead, distBody, racketReach, bodyReach, snap: contactSnap });
+    events && events.push({ type:'hit_contact', mode, distHead, distBody, distHeadLead, distBodyLead, racketReach, bodyReach, leadFrames, snap: contactSnap });
   }
 
   // Record last hitter team before choosing shot
@@ -1271,13 +1310,16 @@ export function tryHit(state, cfg, events, pl, idx){
   const nearAnyWall  = nearSideWall || nearBackWall;
   if(cfg.ballZ?.enabled && !(state.zGateGrace>0)){
     const maxReach0 = (cfg.ballZ.hitZ?.maxReach ?? 280);
-    const maxReach = nearAnyWall ? (maxReach0 * 1.08) : maxReach0; // +8% allowance near walls
+    let maxReach = nearAnyWall ? (maxReach0 * 1.08) : maxReach0; // +8% allowance near walls
+    if (safeWindowRescue) maxReach *= 1.24;
+    if (emergencySecondBounce) maxReach *= 1.38;
     if (state.ball.z > maxReach) {
       try {
         perception(pid, "zTooHigh", state.ball.z, 0.9);
         trackDecision(pid, "tactical", { primary: "skip:too-high", factors:[{factor:"z",weight:1,value:state.ball.z}] , urgency:0.3, risk:0.1 }, 0.8);
       } catch(_){}
       events && events.push({ type:'hit_skip', reason:'zTooHigh', z: state.ball.z, maxReach });
+      if (failModeEnabled) noteFailDiag(state, pl.team, 'skip', 'zTooHigh', { z: state.ball.z, maxReach });
       return;
     }
   }
@@ -1433,21 +1475,24 @@ export function tryHit(state, cfg, events, pl, idx){
       smashMin    *= 0.92;    // slightly earlier smash near wall
     }
     if(shot==='lob' || shot==='drop' || shot==='cross' || shot==='line'){
-      if(!within(0, volleyMax)) {
+      if(!within(0, volleyMax) && !safeWindowRescue && !emergencySecondBounce) {
         try { trackDecision(pid, "tactical", { primary: "skip:bad-z:volley-window" }, 0.8); } catch(_){}
         events && events.push({ type:'hit_skip', reason:'volleyWindow', z: state.ball.z, volleyMax });
+        if (failModeEnabled) noteFailDiag(state, pl.team, 'skip', 'volleyWindow', { z: state.ball.z, volleyMax });
         return;
       } // too high for a clean volley/ground touch
     } else if(shot==='bandeja' || shot==='vibora'){
-      if(!within(overheadMin, overheadMax)) {
+      if(!within(overheadMin, overheadMax) && !safeWindowRescue && !emergencySecondBounce) {
         try { trackDecision(pid, "tactical", { primary: "skip:bad-z:overhead-window" }, 0.8); } catch(_){}
         events && events.push({ type:'hit_skip', reason:'overheadWindow', z: state.ball.z, overheadMin, overheadMax });
+        if (failModeEnabled) noteFailDiag(state, pl.team, 'skip', 'overheadWindow', { z: state.ball.z, overheadMin, overheadMax });
         return;
       } // needs medium-high ball
     } else if(shot==='smash'){
-      if(!within(smashMin, smashMax)) {
+      if(!within(smashMin, smashMax) && !safeWindowRescue && !emergencySecondBounce) {
         try { trackDecision(pid, "tactical", { primary: "skip:bad-z:smash-window" }, 0.8); } catch(_){}
         events && events.push({ type:'hit_skip', reason:'smashWindow', z: state.ball.z, smashMin, smashMax });
+        if (failModeEnabled) noteFailDiag(state, pl.team, 'skip', 'smashWindow', { z: state.ball.z, smashMin, smashMax });
         return;
       } // slightly wider smash window
     }
@@ -1610,8 +1655,18 @@ export function tryHit(state, cfg, events, pl, idx){
 
   // Commit velocity
   if (contactSnap){
-    B.x = contactSnap.x;
-    B.y = contactSnap.y;
+    const snapDx = (contactSnap.x || 0) - (B.x || 0);
+    const snapDy = (contactSnap.y || 0) - (B.y || 0);
+    const snapDist = Math.hypot(snapDx, snapDy);
+    const maxSnap = emergencySecondBounce ? 42 : 26;
+    if (snapDist > maxSnap && snapDist > 1e-6){
+      const k = maxSnap / snapDist;
+      B.x = (B.x || 0) + snapDx * k;
+      B.y = (B.y || 0) + snapDy * k;
+    } else {
+      B.x = contactSnap.x;
+      B.y = contactSnap.y;
+    }
   }
   const dx=aimX-B.x, dy=aimY-B.y, L=Math.hypot(dx,dy)||1; const sp=(cfg.baseBallSpeed + cfg.hitBoost*(0.8+Math.random()*0.3))*cfg.ballSpeedMul*spMul;
   B.vx=(dx/L)*sp; let vy=(dy/L)*sp; if(Math.abs(vy)<cfg.minVyAfterHit) vy=Math.sign(vy||(toTop?-1:1))*cfg.minVyAfterHit; B.vy=vy;
@@ -1731,6 +1786,17 @@ export function tryHit(state, cfg, events, pl, idx){
 
   // Locks & events
   if(state.touchCounts){ state.touchCounts[pl.team] = 1; }
+  if (failModeEnabled){
+    state.failDiag = state.failDiag || { blocks: {}, skips: {}, lastFailure: null, lastSuccess: null };
+    state.failDiag.lastSuccess = {
+      team: pl.team,
+      shot,
+      t: state.t ?? 0,
+      x: B.x,
+      y: B.y,
+      bounceCount: (state.groundBounces?.[pl.team] || 0)
+    };
+  }
   state.lockTeam = pl.team; state.ballHitFlash=24; B.hitCooldown=12;
   // Remember last shot for wall physics (e.g., kickSmash → Por Tres)
   try { state.ball.lastShot = shot; state.lastShotType = shot; } catch(_){}

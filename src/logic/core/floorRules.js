@@ -16,7 +16,8 @@ export function applyFloorBounceRules(state, cfg, events, ball, handlers){
   state.groundBounces[half] = (state.groundBounces[half]||0) + 1;
   if (cfg.experimental?.failRestart && state.groundBounces[half] >= 2) {
     if (events) events.push({ type:'fail_double_bounce', half });
-    if (typeof resetRally === 'function') resetRally(state, cfg);
+    if (state?.pendingReset == null) state.pendingReset = { type: 'fail_double_bounce', half };
+    if (!cfg.experimental?.failRestart && typeof resetRally === 'function') resetRally(state, cfg);
     return; // дальше правила не обрабатываем на этот отскок
   }
 

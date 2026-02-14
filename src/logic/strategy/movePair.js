@@ -79,6 +79,53 @@ function determineNetPlayer(state, cfg, team){
   return ps.reduce((best,cur)=> Math.abs(cur.y - cfg.netY) < Math.abs(best.y - cfg.netY) ? cur : best, ps[0]);
 }
 
+function resolveHunterCover(A, C, state, topSide, etaA, etaC){
+  const team = topSide ? 'top' : 'bottom';
+  const nowT = Number.isFinite(state?.t) ? state.t : 0;
+  if (!state._hunterSticky){
+    state._hunterSticky = {
+      top: { side: null, until: 0 },
+      bottom: { side: null, until: 0 }
+    };
+  }
+  const sticky = state._hunterSticky[team] || { side: null, until: 0 };
+  const want = state?.hunterLock?.[team];
+  const lockOn = !!(state?.hunterLockT?.[team] > 0 && (want === 'L' || want === 'R'));
+  if (lockOn){
+    const hunter = (A?.side === want) ? A : ((C?.side === want) ? C : null);
+    if (hunter){
+      state._hunterSticky[team] = { side: hunter.side, until: nowT + 0.45 };
+      return { hunter, cover: hunter === A ? C : A };
+    }
+  }
+
+  const byRoleHunter = (A?.role === 'hunter') ? A : ((C?.role === 'hunter') ? C : null);
+  const byRoleCover = (A?.role === 'cover') ? A : ((C?.role === 'cover') ? C : null);
+  const etaGap = Math.abs((etaA ?? 0) - (etaC ?? 0));
+  if (byRoleHunter && byRoleCover && byRoleHunter !== byRoleCover && etaGap < 0.14){
+    return { hunter: byRoleHunter, cover: byRoleCover };
+  }
+
+  const etaSwitchGap = 0.18;
+  const etaLead = (etaA ?? 0) - (etaC ?? 0);
+  const etaHunter = (etaA <= etaC) ? A : C;
+  let hunter = etaHunter;
+  if ((sticky.until || 0) > nowT && (sticky.side === 'L' || sticky.side === 'R')){
+    const stickyHunter = (A?.side === sticky.side) ? A : ((C?.side === sticky.side) ? C : null);
+    if (stickyHunter && stickyHunter !== etaHunter){
+      const etaBetter = (etaHunter === A) ? -etaLead : etaLead;
+      if (etaBetter < etaSwitchGap){
+        hunter = stickyHunter;
+      }
+    }
+  }
+  state._hunterSticky[team] = {
+    side: hunter?.side || null,
+    until: nowT + 0.38
+  };
+  return { hunter, cover: hunter === A ? C : A };
+}
+
 // Drive a pair (indices) toward their targets with all spacing/discipline rules.
 // indices: [i1, i2]; targetX: helper cone X; topSide: boolean for which half this pair defends.
 export function movePair(state, cfgRef, B, dt, indices, targetX, topSide){
@@ -114,8 +161,9 @@ export function movePair(state, cfgRef, B, dt, indices, targetX, topSide){
     const goingRight = (B.x > centerX && B.vx >= 0);
     if(goingLeft){ if(A.side==='L') etaA -= 0.10; if(C.side==='L') etaC -= 0.10; }
     if(goingRight){ if(A.side==='R') etaA -= 0.10; if(C.side==='R') etaC -= 0.10; }
-    let hunter = (etaA <= etaC) ? A : C;
-    let cover  = (hunter===A) ? C : A;
+    const resolved = resolveHunterCover(A, C, state, topSide, etaA, etaC);
+    let hunter = resolved.hunter;
+    let cover  = resolved.cover;
     // assign roles for downstream movement/HUD
     if (hunter) hunter.role = 'hunter';
     if (cover)  cover.role  = 'cover';
@@ -127,22 +175,6 @@ export function movePair(state, cfgRef, B, dt, indices, targetX, topSide){
     // log role assignment (throttled per player)
     logRole((hunter===A)?pidA:pidC, hunter, 'hunter', 0.8);
     logRole((cover===A)?pidA:pidC,  cover,  'cover',  0.7);
-
-    // Serve-receive hunter lock (strict by side)
-    {
-      const team = topSide ? 'top' : 'bottom';
-      const want = state.hunterLock && state.hunterLock[team];
-      const lockOn = !!(state.hunterLockT && state.hunterLockT[team] > 0 && want);
-      if (lockOn){
-        try { decision(teamSide, "positioning", { primary: `lock:hunter:${want}` }, 0.8); } catch(_){}
-        const iL = (A.side==='L') ? i1 : (C.side==='L' ? i2 : i1);
-        const iR = (A.side==='R') ? i1 : (C.side==='R' ? i2 : i2);
-        const mustIdx  = (want==='L') ? iL : iR;
-        const otherIdx = (want==='L') ? iR : iL;
-        hunter = state.players[mustIdx];
-        cover  = state.players[otherIdx];
-      }
-    }
 
     const netY     = cfg.netY;
     const netOff   = (cfg.defendNetOffset || 210);
@@ -200,11 +232,6 @@ export function movePair(state, cfgRef, B, dt, indices, targetX, topSide){
     if (splitT > 0) {
       const sDur = Number.isFinite(cfg?.split?.durationCross) ? cfg.split.durationCross : 0.22;
       const f = Math.max(0, Math.min(1, splitT / Math.max(1e-3, sDur)));
-      const j = 6 * f; const dirY = topSide ? -1 : +1;
-      hx += (hunter.side==='L' ? -j*0.25 : +j*0.25);
-      hy += dirY * j*0.15;
-      cx = lerp(cx, CFG.courtW*0.5, 0.08*f) + (cover.side==='L' ? -j*0.10 : +j*0.10);
-      cy += dirY * j*0.10;
       try {
         const key = topSide ? '_lastSplitLogTop' : '_lastSplitLogBot';
         const now = (typeof performance !== 'undefined') ? performance.now() : Date.now();
@@ -231,8 +258,9 @@ export function movePair(state, cfgRef, B, dt, indices, targetX, topSide){
   const goingRight = (B.x > centerX && B.vx >= 0);
   if(goingLeft){ etaA += (A.side==='L' ? -0.12 : +0.06); etaC += (C.side==='L' ? -0.12 : +0.06); }
   else if(goingRight){ etaA += (A.side==='R' ? -0.12 : +0.06); etaC += (C.side==='R' ? -0.12 : +0.06); }
-  let hunter = (etaA <= etaC) ? A : C;
-  let cover  = (hunter===A) ? C : A;
+  const resolved = resolveHunterCover(A, C, state, topSide, etaA, etaC);
+  let hunter = resolved.hunter;
+  let cover  = resolved.cover;
   if (hunter) hunter.role = 'hunter';
   if (cover)  cover.role  = 'cover';
 
@@ -243,40 +271,6 @@ export function movePair(state, cfgRef, B, dt, indices, targetX, topSide){
   // log role assignment (throttled per player)
   logRole((hunter===A)?pidA:pidC, hunter, 'hunter', 0.8);
   logRole((cover===A)?pidA:pidC,  cover,  'cover',  0.7);
-
-  // Serve-receive hunter lock
-  {
-    const team = topSide ? 'top' : 'bottom';
-    const want = state.hunterLock && state.hunterLock[team];
-    const lockOn = !!(state.hunterLockT && state.hunterLockT[team] > 0 && want);
-    if (lockOn){
-      try { decision(teamSide, "positioning", { primary: `lock:hunter:${want}` }, 0.8); } catch(_){}
-      const iL = (A.side==='L') ? i1 : (C.side==='L' ? i2 : i1);
-      const iR = (A.side==='R') ? i1 : (C.side==='R' ? i2 : i2);
-      const mustIdx  = (want==='L') ? iL : iR;
-      const otherIdx = (want==='L') ? iR : iL;
-      hunter = state.players[mustIdx];
-      cover  = state.players[otherIdx];
-      if (hunter) hunter.role = 'hunter';
-      if (cover)  cover.role  = 'cover';
-    }
-  }
-  // Advanced lock re-assert
-  if (state.hunterLockT && state.hunterLockT[topSide ? 'top' : 'bottom'] > 0) {
-    const want = state.hunterLock && state.hunterLock[topSide ? 'top' : 'bottom'];
-    if (want) {
-      try { decision(teamSide, "positioning", { primary: `lock:reassert:${want}` }, 0.75); } catch(_){}
-      const idxL = (A.side === 'L') ? i1 : i2;
-      const idxR = (A.side === 'R') ? i1 : i2;
-      const mustIdx  = (want === 'L') ? idxL : idxR;
-      const otherIdx = (want === 'L') ? idxR : idxL;
-      const Puse = state.players;
-      hunter = Puse[mustIdx];
-      cover  = Puse[otherIdx];
-      if (hunter) hunter.role = 'hunter';
-      if (cover)  cover.role  = 'cover';
-    }
-  }
 
   // teamSide already defined above; reuse it here
   if(cfg.experimental?.teamRoles){
@@ -477,66 +471,62 @@ export function movePair(state, cfgRef, B, dt, indices, targetX, topSide){
   cy = topSide ? Math.min(cy, CFG.netY-CFG.netBuffer)
                : Math.max(cy, CFG.netY+CFG.netBuffer);
 
-  // Defensive zone coverage: when we don't own the ball and it's not about to hit,
-  // bias each player toward holding their half-lane to cover more court instead of pure chase.
-  {
-    const weOwnBall = state.lastHitterTeam === teamSide;
-    const farFromNet = Math.abs(B.y - CFG.netY) > (CFG.netBuffer + 120);
-    const defending = !weOwnBall && farFromNet && state.phase === 'rally';
-    if (defending){
-      const laneSpan = Math.max((cfg.coverage?.minSepX ?? 220) * 0.55, 140);
-      const leftAnchor  = clamp(centerX - laneSpan, LEFT, RIGHT);
-      const rightAnchor = clamp(centerX + laneSpan, LEFT, RIGHT);
-      const hAnchor = (hunter.side === 'L') ? leftAnchor : rightAnchor;
-      const cAnchor = (cover.side === 'L')  ? leftAnchor : rightAnchor;
-      // Quarter coverage: pull each toward its lane center on own half
-      const halfW = centerX - LEFT;
-      const qSpan = Math.max((cfg.coverage?.quarterSpan ?? halfW * 0.48), 150);
-      const qLeft  = clamp(centerX - qSpan, LEFT, RIGHT);
-      const qRight = clamp(centerX + qSpan, LEFT, RIGHT);
-      const hQ = (hunter.side === 'L') ? qLeft : qRight;
-      const cQ = (cover.side === 'L')  ? qLeft : qRight;
-
-      // Hunter still leans to ball, cover holds more lane
-      hx = lerp(hx, hAnchor, 0.20);
-      cx = lerp(cx, cAnchor, 0.36);
-      hx = lerp(hx, hQ, 0.18);
-      cx = lerp(cx, cQ, 0.38);
-
-      // Push cover a bit deeper to widen coverage cone
-      const depthBias = Math.max(60, (cfg.coverage?.depthBias ?? 90));
-      if (topSide){
-        cy = Math.min(cy, CFG.netY - (CFG.netBuffer + depthBias));
-      } else {
-        cy = Math.max(cy, CFG.netY + (CFG.netBuffer + depthBias));
-      }
-
-      // Enforce a slightly larger vertical gap while defending
-      const minGapYDef = (cfg.coverage?.minGapY ?? 260) + 20;
-      if (Math.abs(hy - cy) < minGapYDef){
-        const push = 0.5 * (minGapYDef - Math.abs(hy - cy)) * Math.sign((hy - cy) || 1);
-        hy += push; cy -= push;
-        hy = topSide ? Math.min(hy, CFG.netY - CFG.netBuffer) : Math.max(hy, CFG.netY + CFG.netBuffer);
-        cy = topSide ? Math.min(cy, CFG.netY - CFG.netBuffer) : Math.max(cy, CFG.netY + CFG.netBuffer);
-      }
-
-      // Enforce stronger lateral separation while defending (keep quarter ownership)
-      const minSepXDef = Math.max((cfg.coverage?.minSepX ?? 220), qSpan * 0.90);
-      if (Math.abs(hx - cx) < minSepXDef){
-        const push = 0.5 * (minSepXDef - Math.abs(hx - cx)) * Math.sign((hx - cx) || 1);
-        hx += push; cx -= push;
-        hx = clamp(hx, LEFT, RIGHT);
-        cx = clamp(cx, LEFT, RIGHT);
+  const bounceCountTeam = (state.groundBounces && state.groundBounces[teamSide]) || 0;
+  const ballOnTeamHalf = topSide ? (B.y < CFG.netY) : (B.y > CFG.netY);
+  let etaToFloor = Number.isFinite(B?.etaToFloor) ? B.etaToFloor : Number.POSITIVE_INFINITY;
+  if (!Number.isFinite(etaToFloor) && cfg?.ballZ?.enabled){
+    const z = Number.isFinite(B?.z) ? B.z : 0;
+    const vz = Number.isFinite(B?.vz) ? B.vz : 0;
+    const g = Number.isFinite(cfg?.ballZ?.g) ? cfg.ballZ.g : -980;
+    if (z > 0 && g < 0){
+      const a = 0.5 * g;
+      const b = vz;
+      const c = z;
+      const disc = b*b - 4*a*c;
+      if (disc >= 0){
+        const s = Math.sqrt(disc);
+        const t1 = (-b - s) / (2*a);
+        const t2 = (-b + s) / (2*a);
+        const t = [t1, t2].filter(v => v > 0).sort((u,v) => u - v)[0];
+        if (Number.isFinite(t)) etaToFloor = t;
       }
     }
+  }
+  const preEmergency = ballOnTeamHalf && bounceCountTeam === 0 && etaToFloor < 0.50;
+  const emergencySecondBounce = ballOnTeamHalf && (bounceCountTeam >= 1 || preEmergency);
+  if (emergencySecondBounce){
+    let rescueTime = 0.08;
+    if (preEmergency && Number.isFinite(etaToFloor)){
+      rescueTime = clamp(etaToFloor * 0.85, 0.10, 0.34);
+    } else if (bounceCountTeam >= 1){
+      rescueTime = 0.04;
+    }
+    const rescue = predictBallForward(B, cfg, rescueTime);
+    const qSpan = cfg.coverage?.quarterAnchorSpan ?? (CFG.courtW * 0.22);
+    const depth = cfg.coverage?.zoneDepth ?? 160;
+    hx = clamp(rescue.x, LEFT, RIGHT);
+    hy = topSide ? Math.min(rescue.y, CFG.netY-CFG.netBuffer) : Math.max(rescue.y, CFG.netY+CFG.netBuffer);
+    cx = clamp(centerX + (cover.side === 'L' ? -qSpan : qSpan), LEFT, RIGHT);
+    cy = topSide ? Math.min(hy - depth * 0.35, CFG.netY-CFG.netBuffer)
+                 : Math.max(hy + depth * 0.35, CFG.netY+CFG.netBuffer);
+    try {
+      decision(teamSide, "rescue", {
+        primary: "second-bounce-emergency",
+        factors: [
+          { factor: "bounces", weight: 1, value: bounceCountTeam },
+          { factor: "preEmergency", weight: 0.7, value: preEmergency ? 1 : 0 },
+          { factor: "etaToFloor", weight: 0.6, value: Number.isFinite(etaToFloor) ? +etaToFloor.toFixed(3) : null }
+        ]
+      }, 0.9);
+    } catch(_){}
   }
 
   // Home-quarter bias: keep each player anchored to their nominal quarter so they don't collapse into one lane.
   {
     const weOwnBall = state.lastHitterTeam === teamSide;
-    const zoneBiasOwn = cfg.coverage?.zoneBiasOwn ?? 0.10;
-    const zoneBiasDef = cfg.coverage?.zoneBias ?? 0.32;
-    const zoneBias = weOwnBall ? zoneBiasOwn : zoneBiasDef;
+    const zoneBiasOwn = cfg.coverage?.zoneBiasOwn ?? 0.06;
+    const zoneBiasDef = cfg.coverage?.zoneBias ?? 0.20;
+    const zoneBias = emergencySecondBounce ? 0 : (weOwnBall ? zoneBiasOwn : zoneBiasDef);
     if (zoneBias > 0){
       const quarterSpan = cfg.coverage?.quarterAnchorSpan ?? (CFG.courtW * 0.22);
       const zoneDepth = cfg.coverage?.zoneDepth ?? 160;
@@ -579,13 +569,6 @@ export function movePair(state, cfgRef, B, dt, indices, targetX, topSide){
     mid
   }));
 
-  // If opponents have ball and net is not imminent, bias toward mid
-  {
-    const weHaveBall = state.lastHitterTeam === teamSide; const opponentHasBallHF = !weHaveBall;
-    const tToN = timeToNet(B, cfg);
-    if (opponentHasBallHF && tToN > 0.15){ hx = lerp(hx, mid.x, 0.25); cx = lerp(cx, mid.x, 0.25); }
-  }
-
   // Final lane & cooldown discipline
   ({hx,hy,cx,cy} = laneDisciplineAdjust(hx,hy,cx,cy, topSide, cfg, (B.y < CFG.netY), hunter, cover, B));
   ({hx,hy,cx,cy} = midlineCooldownAdjust(hx,hy,cx,cy, (state.lastHitterTeam !== teamSide), cfg, hunter, cover, B));
@@ -605,9 +588,7 @@ export function movePair(state, cfgRef, B, dt, indices, targetX, topSide){
   const splitBias = splitT > 0 ? 0.6 : 1.0;
   if (splitT > 0) {
     const sDur = Number.isFinite(cfg?.split?.durationCross) ? cfg.split.durationCross : 0.22;
-    const f = Math.max(0, Math.min(1, splitT / Math.max(1e-3, sDur))); const j = 6 * f; const dirY = topSide ? -1 : +1;
-    hx += (hunter.side==='L' ? -j*0.25 : +j*0.25); hy += dirY * j*0.15;
-    cx = lerp(cx, CFG.courtW*0.5, 0.08*f) + (cover.side==='L' ? -j*0.10 : +j*0.10); cy += dirY * j*0.10;
+    const f = Math.max(0, Math.min(1, splitT / Math.max(1e-3, sDur)));
     try {
       const key = topSide ? '_lastSplitLogTop' : '_lastSplitLogBot';
       const now = (typeof performance !== 'undefined') ? performance.now() : Date.now();
@@ -624,8 +605,10 @@ export function movePair(state, cfgRef, B, dt, indices, targetX, topSide){
   // Move
   const hunterFrozen = (state.freeze && state.freeze.t>0 && (hunter===P[state.freeze.idx])) || (state.frozenIdx && state.frozenIdx.has( (hunter===A)? i1 : i2 ));
   const coverFrozen  = (state.freeze && state.freeze.t>0 && (cover ===P[state.freeze.idx]))  || (state.frozenIdx && state.frozenIdx.has(  (cover===A)? i1 : i2 ));
-  if(!hunterFrozen) moveTo(hunter, hx, hy, 1.0*splitBias, cfg, dt); else moveTo(hunter, hunter.x, hunter.y, 0.0, cfg, dt);
-  if(!coverFrozen)  moveTo(cover,  cx, cy, 1.0*splitBias, cfg, dt);  else moveTo(cover,  cover.x,  cover.y, 0.0, cfg, dt);
+  const hunterGain = emergencySecondBounce ? 1.28 : 1.0;
+  const coverGain = emergencySecondBounce ? 1.12 : 1.0;
+  if(!hunterFrozen) moveTo(hunter, hx, hy, hunterGain*splitBias, cfg, dt); else moveTo(hunter, hunter.x, hunter.y, 0.0, cfg, dt);
+  if(!coverFrozen)  moveTo(cover,  cx, cy, coverGain*splitBias, cfg, dt);  else moveTo(cover,  cover.x,  cover.y, 0.0, cfg, dt);
 }
 
 function lineXAtY(x1, y1, x2, y2, yTarget){
